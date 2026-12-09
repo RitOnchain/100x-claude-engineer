@@ -21,9 +21,7 @@ PALETTES = {
 TEAM = ["Architect", "Backend", "API", "Data", "Security", "Frontend",
         "Accessibility", "Performance", "Reliability", "QA", "DevOps", "Product"]
 LINES = [
-    ("One engineer. The brain of a senior team.", "ink"),
-    ("Plans like an architect. Checks like 12 specialists.", "muted"),
-    ("It can't say “done” until the tests say so.", "muted"),
+    ("Code like a team of 100 engineers.", "ink"),
 ]
 
 
@@ -68,7 +66,7 @@ def svg(mode, w, h):
     lines = []
     for i, (text, tone) in enumerate(LINES):
         weight = "600" if i == 0 else "400"
-        lines.append(f'<text x="{tx + 4}" y="{top + 252 + i * 36}" font-family="Inter" font-size="{25 if i == 0 else 22}" '
+        lines.append(f'<text x="{tx + 4}" y="{top + 262 + i * 36}" font-family="Inter" font-size="{30 if i == 0 else 22}" '
                      f'font-weight="{weight}" fill="{p[tone]}">{text}</text>')
     return f'''<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">
 <defs>
@@ -88,7 +86,7 @@ def svg(mode, w, h):
 <circle cx="{cx}" cy="{cy}" r="{ry * 1.25:.0f}" fill="url(#glow)"/>
 {orbit(cx, cy, rx, ry, p)}
 <image href="{symbol_href()}" x="{cx - sym / 2}" y="{cy - sym / 2}" width="{sym}" height="{sym}"/>
-<text x="{tx + 4}" y="{top}" font-family="Inter" font-weight="600" font-size="16" letter-spacing="5" fill="{ORANGE}">CLAUDE CODE PLUGIN</text>
+<text x="{tx + 4}" y="{top}" font-family="Inter" font-weight="600" font-size="16" letter-spacing="5" fill="{ORANGE}">SUPERPOWERS FOR CLAUDE</text>
 <text x="{tx - 6}" y="{top + 140}" font-family="Lora" font-weight="700" font-size="168" fill="{ORANGE}" letter-spacing="-4">100x</text>
 <text x="{tx}" y="{top + 200}" font-family="Lora" font-weight="600" font-size="56" fill="{p['ink']}">Claude Engineer</text>
 {"".join(lines)}

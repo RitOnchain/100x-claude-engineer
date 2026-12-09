@@ -3,7 +3,7 @@
 <a href="https://github.com/RitOnchain/100x-claude-engineer">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.png">
-    <img alt="100x Claude Engineer: one engineer with a team of 12 specialists in orbit. One engineer, the brain of a senior team. It plans like an architect, checks like 12 specialists, and cannot say done until the tests say so." src="assets/banner-light.png" width="100%">
+    <img alt="100x Claude Engineer, superpowers for Claude: code like a team of 100 engineers. The Claude symbol at the centre with 12 specialists in orbit." src="assets/banner-light.png" width="100%">
   </picture>
 </a>
 
