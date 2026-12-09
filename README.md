@@ -7,14 +7,29 @@
   </picture>
 </a>
 
-**Stop getting code that "works on the happy path". Get what a senior team would ship.**
+<h3>One engineer. One prompt. A whole senior team.</h3>
 
-[![CI](https://github.com/RitOnchain/100x-claude-engineer/actions/workflows/ci.yml/badge.svg)](https://github.com/RitOnchain/100x-claude-engineer/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/version-0.1.0-D97757?style=flat-square)](CHANGELOG.md)
-[![License: MIT](https://img.shields.io/badge/license-MIT-1F1E1D?style=flat-square)](LICENSE)
+You type <code>/100x:build add login</code>. Claude reads a one-page map of your project, thinks it through like <b>12 specialists</b> (security, backend, data, QA and more), builds it, and <b>can't say "done" until real tests prove it works</b>.
+
+[![Claude Code plugin](https://img.shields.io/badge/Claude_Code-plugin-D97757?style=flat-square&logo=claude&logoColor=white)](#install)
+[![Skills](https://img.shields.io/badge/skills-7-D97757?style=flat-square)](#what-you-get)
+[![Specialist lenses](https://img.shields.io/badge/specialist_lenses-12-D97757?style=flat-square)](#your-100x-team)
+[![Playbooks](https://img.shields.io/badge/playbooks-10-D97757?style=flat-square)](#what-you-get)
+[![Real runs](https://img.shields.io/badge/recorded_runs-3-D97757?style=flat-square)](docs/examples/)
+[![CI](https://img.shields.io/github/actions/workflow/status/RitOnchain/100x-claude-engineer/ci.yml?branch=main&style=flat-square&label=tests&logo=github)](https://github.com/RitOnchain/100x-claude-engineer/actions/workflows/ci.yml)
 [![Stars](https://img.shields.io/github/stars/RitOnchain/100x-claude-engineer?style=flat-square&logo=github&color=D97757)](https://github.com/RitOnchain/100x-claude-engineer/stargazers)
+[![License: MIT](https://img.shields.io/badge/license-MIT-1F1E1D?style=flat-square)](LICENSE)
 
 [![Follow @RitOnchain](https://img.shields.io/badge/Follow-@RitOnchain-000000?style=for-the-badge&logo=x&logoColor=white)](https://x.com/intent/follow?screen_name=RitOnchain)
+[![Claude Code tools](https://img.shields.io/badge/Claude_Code_tools-quants.md-2b4c7e?style=for-the-badge)](https://quants.md)
+[![Learn the maths](https://img.shields.io/badge/Learn_the_maths-hft.md-1f7a5a?style=for-the-badge)](https://hft.md)
+
+**[Install](#install)** &nbsp;·&nbsp; **[Watch it work](#watch-it-work)** &nbsp;·&nbsp; **[Your 100x team](#your-100x-team)** &nbsp;·&nbsp; **[How it works](#how-it-works)** &nbsp;·&nbsp; **[Real examples](#real-examples)** &nbsp;·&nbsp; **[Docs](#docs)**
+
+```text
+/plugin marketplace add RitOnchain/100x-claude-engineer
+/plugin install 100x@ritonchain
+```
 
 <sub>If this saves you time, star the repo so others find it, and follow <a href="https://x.com/RitOnchain">@RitOnchain</a> for a new free tool or guide almost every day.</sub>
 
@@ -22,9 +37,24 @@
 
 ---
 
-## The problem
+## Watch it work
 
-You ask Claude to "add a login page" and it works: on the happy path. Nobody rate-limited the login, the error message tells attackers which emails exist, the new route is shadowed by an old one, and there is no test that would notice if any of it broke. A senior engineer would have caught all of that before writing a line, but you can't hire a team for every prompt.
+<p align="center">
+  <img src="assets/demo.svg" width="100%" alt="Recorded run: /100x:build add user accounts and login. The plan catches two traps before any code, the tests catch a login bug, 7 of 7 checks pass, a planted bug is caught, and the job is PROVEN.">
+</p>
+
+<sub>A real run recorded while building this repo, condensed to its key lines. Full plan, receipts and diff: <a href="docs/examples/02-existing-project-login/">example 2</a>.</sub>
+
+## Your 100x team
+
+Every medium or large task gets the specialists it needs, and only those. Each one brings the things a senior in that role never forgets:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/team-dark.svg">
+  <img alt="The 12 specialist lenses: Architect, Backend, API, Data, Security, Frontend, Accessibility, Performance, Reliability, QA, DevOps, Product" src="assets/team-light.svg" width="100%">
+</picture>
+
+On top of that, **10 playbooks** hold ready plans for the jobs that come up again and again (login, payments, uploads, background jobs and more), and an **unslop** pass removes the generic AI look from UI, code and copy.
 
 ## How it works
 
@@ -43,29 +73,6 @@ flowchart LR
     C -->|any check open| G["Stop guard:<br/>keep going"]
     G --> B2
     C -->|all proven| D["x100 done → report"]
-```
-
-## Proof: one real run
-
-> **Real run, recorded on 9 December 2026** while building this repo: `/100x:build add user accounts and login` on a small existing FastAPI project. [Full write-up](docs/examples/02-existing-project-login/), with the plan, receipts and diff.
-
-From the map alone, before writing code, the plan caught two traps: an existing catch-all route `GET /{code}` would have swallowed the new `/me` routes, and the project had no migration tool, so older databases would break on the new column. During the build, the tests caught a third: login reused the signup password rules, so short wrong passwords got a 422 and skipped the rate limiter.
-
-```text
-$ x100 check all
-C1: PASS · exit 0 · 1.24s · .venv/bin/pytest -q tests/test_auth.py -k "signup_login_me"
-C2: PASS · exit 0 · 1.43s · .venv/bin/pytest -q tests/test_auth.py -k "same_error"
-C3: PASS · exit 0 · 1.67s · .venv/bin/pytest -q tests/test_auth.py -k "rate_limit"
-C4: PASS · exit 0 · 1.28s · .venv/bin/pytest -q tests/test_auth.py -k "logout or requires_auth"
-C5: PASS · exit 0 · 0.89s · .venv/bin/pytest -q tests/test_auth.py -k "upgrade"
-C6: PASS · exit 0 · 0.98s · .venv/bin/pytest -q tests/test_auth.py -k "my_links"
-C7: PASS · exit 0 · 2.97s · rm -f test.db && .venv/bin/pytest -q && .venv/bin/ruff check app tests
-
-$ x100 check C4 --expect-fail      # planted bug: logout forgets to delete the server-side session
-C4: CAUGHT the planted bug · exit 1 · 1.09s
-
-$ x100 done
-PROVEN. The job is closed.
 ```
 
 ## Install
