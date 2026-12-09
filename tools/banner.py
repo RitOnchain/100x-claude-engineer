@@ -50,7 +50,7 @@ def orbit(cx, cy, rx, ry, p):
         dx = 14 if right else (-14 if left else 0)
         dy = 5 if (right or left) else (-16 if math.sin(a) < 0 else 26)
         parts.append(f'<text x="{x + dx:.1f}" y="{y + dy:.1f}" text-anchor="{anchor}" font-family="Inter" '
-                     f'font-size="15" font-weight="500" fill="{p["muted"]}">{name}</text>')
+                     f'font-size="16" font-weight="700" fill="{p["ink"]}">{name}</text>')
     return "\n".join(parts)
 
 
@@ -60,7 +60,7 @@ def svg(mode, w, h):
     cx, cy = (300, h / 2) if compact else (330, h / 2 + 6)
     rx, ry = (200, h * 0.355) if compact else (225, h * 0.36)
     sym = 140 if compact else 190
-    tx = 640 if compact else 680
+    tx = 730 if compact else 720
     top = h / 2 - (118 if compact else 150)
     big, sub, line = (140, 50, 26) if compact else (168, 56, 30)
     dots = "".join(f'<circle cx="{x}" cy="{y}" r="1.2" fill="{p["line"]}"/>'
