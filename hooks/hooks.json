@@ -1,0 +1,28 @@
+{
+  "description": "100x: point Claude at the project map at session start, and keep it from finishing a job before the checks pass.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/engine/x100.py\" hook session",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/engine/x100.py\" hook stop",
+            "timeout": 60
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "name": "100x",
+  "displayName": "100x Claude Engineer",
+  "version": "0.1.0",
+  "description": "Plans and builds every task the way a senior team would: maps the project once, routes by task size, applies the right specialist checklists, and proves the work before calling it done.",
+  "author": {
+    "name": "Venus (@RitOnchain)",
+    "url": "https://x.com/RitOnchain"
+  },
+  "homepage": "https://github.com/RitOnchain/100x-claude-engineer",
+  "repository": "https://github.com/RitOnchain/100x-claude-engineer",
+  "license": "MIT",
+  "keywords": ["engineering", "planning", "code-review", "testing", "project-map", "senior-engineer"]
+}

@@ -1,0 +1,477 @@
+diff --git a/README.md b/README.md
+index afab220..37aa8dd 100644
+--- a/README.md
++++ b/README.md
+@@ -38,3 +38,17 @@ curl -s localhost:8000/links/<code>       # click count
+ - Only `http` and `https` URLs up to 2,048 characters are accepted.
+ - Redirects use 307 so browsers don't cache them permanently.
+ - Errors use one shape: `{"error": {"code": "...", "message": "..."}}`.
++
++## Accounts
++
++| Route | What it does |
++|---|---|
++| `POST /auth/signup` | `{"email", "password"}` (8–256 chars). Creates the account and signs in. |
++| `POST /auth/login` | Signs in. Wrong email and wrong password get the same 401. 5 failures per email and IP in 15 minutes → 429. |
++| `POST /auth/logout` | Ends the session on the server. |
++| `GET /me` | The signed-in user. |
++| `GET /me/links` | Links created while signed in (newest first, `?limit=` up to 100). |
++
++Sessions are random tokens in an `HttpOnly; Secure; SameSite=Lax` cookie, stored hashed, valid 14 days. Browsers accept `Secure` cookies on `http://localhost`; curl only sends them over https, so test sign-in with the browser or the test suite.
++
++Known limits: the login rate limit lives in memory, so it resets on restart and isn't shared between workers (move it to Redis before scaling out). A URL that someone already shortened returns their code and isn't added to your list.
+diff --git a/app/auth.py b/app/auth.py
+new file mode 100644
+index 0000000..e3535e1
+--- /dev/null
++++ b/app/auth.py
+@@ -0,0 +1,120 @@
++"""Accounts, sessions and login rate limiting."""
++import hashlib
++import secrets
++import threading
++import time
++from datetime import datetime, timedelta, timezone
++from typing import Annotated
++
++from argon2 import PasswordHasher
++from argon2.exceptions import InvalidHashError, VerifyMismatchError
++from fastapi import Depends, Request
++from sqlmodel import Session, select
++
++from app.db import get_session
++from app.models import User, UserSession
++
++COOKIE_NAME = "session"
++SESSION_DAYS = 14
++MAX_FAILURES = 5
++FAILURE_WINDOW_SECONDS = 15 * 60
++
++_hasher = PasswordHasher()
++# Verifying against a real hash for unknown emails keeps the response time the same as a wrong password.
++_DUMMY_HASH = _hasher.hash("timing-equaliser-not-a-real-password")
++
++
++class AuthError(Exception):
++    def __init__(self, status: int, code: str, message: str):
++        self.status, self.code, self.message = status, code, message
++
++
++def hash_password(password: str) -> str:
++    return _hasher.hash(password)
++
++
++def password_matches(stored_hash: str | None, password: str) -> bool:
++    try:
++        return _hasher.verify(stored_hash or _DUMMY_HASH, password) and stored_hash is not None
++    except (VerifyMismatchError, InvalidHashError):
++        return False
++
++
++def _token_digest(token: str) -> str:
++    return hashlib.sha256(token.encode()).hexdigest()
++
++
++def create_session(session: Session, user: User) -> str:
++    token = secrets.token_urlsafe(32)
++    expires = datetime.now(timezone.utc) + timedelta(days=SESSION_DAYS)
++    session.add(UserSession(token_hash=_token_digest(token), user_id=user.id, expires_at=expires))
++    session.commit()
++    return token
++
++
++def end_session(session: Session, token: str | None) -> None:
++    if not token:
++        return
++    row = session.exec(select(UserSession).where(UserSession.token_hash == _token_digest(token))).first()
++    if row:
++        session.delete(row)
++        session.commit()
++
++
++def user_for_token(session: Session, token: str | None) -> User | None:
++    if not token:
++        return None
++    row = session.exec(select(UserSession).where(UserSession.token_hash == _token_digest(token))).first()
++    if not row:
++        return None
++    expires = row.expires_at if row.expires_at.tzinfo else row.expires_at.replace(tzinfo=timezone.utc)
++    if expires <= datetime.now(timezone.utc):
++        session.delete(row)
++        session.commit()
++        return None
++    return session.get(User, row.user_id)
++
++
++class FailureLimiter:
++    """Counts failed logins per key in a sliding window. In-process only: one app worker."""
++
++    def __init__(self, limit: int, window: float):
++        self.limit, self.window = limit, window
++        self._hits: dict[str, list[float]] = {}
++        self._lock = threading.Lock()
++
++    def _recent(self, key: str, now: float) -> list[float]:
++        hits = [t for t in self._hits.get(key, []) if now - t < self.window]
++        self._hits[key] = hits
++        return hits
++
++    def blocked(self, key: str) -> bool:
++        with self._lock:
++            return len(self._recent(key, time.monotonic())) >= self.limit
++
++    def record_failure(self, key: str) -> None:
++        with self._lock:
++            now = time.monotonic()
++            self._recent(key, now).append(now)
++
++    def reset(self) -> None:
++        with self._lock:
++            self._hits.clear()
++
++
++limiter = FailureLimiter(MAX_FAILURES, FAILURE_WINDOW_SECONDS)
++
++
++def limiter_key(request: Request, email: str) -> str:
++    ip = request.client.host if request.client else "unknown"
++    return f"{ip}|{email.lower()}"
++
++
++def optional_user(request: Request, session: Annotated[Session, Depends(get_session)]) -> User | None:
++    return user_for_token(session, request.cookies.get(COOKIE_NAME))
++
++
++def current_user(user: Annotated[User | None, Depends(optional_user)]) -> User:
++    if user is None:
++        raise AuthError(401, "not_authenticated", "Sign in to continue.")
++    return user
+diff --git a/app/db.py b/app/db.py
+index c150611..fbbd1f3 100644
+--- a/app/db.py
++++ b/app/db.py
+@@ -1,5 +1,6 @@
+ import os
+ 
++from sqlalchemy import inspect, text
+ from sqlmodel import Session, SQLModel, create_engine
+ 
+ DATABASE_URL = os.environ.get("DATABASE_URL", "sqlite:///./shortlink.db")
+@@ -10,6 +11,19 @@ engine = create_engine(DATABASE_URL, connect_args=_connect_args)
+ 
+ def init_db() -> None:
+     SQLModel.metadata.create_all(engine)
++    _upgrade_link_table()
++
++
++def _upgrade_link_table() -> None:
++    """Add link.owner_id to databases created before accounts existed. Safe to run on every start.
++
++    create_all() never alters existing tables. Move to Alembic before the next schema change.
++    """
++    columns = {c["name"] for c in inspect(engine).get_columns("link")}
++    if "owner_id" not in columns:
++        with engine.begin() as conn:
++            conn.execute(text("ALTER TABLE link ADD COLUMN owner_id INTEGER REFERENCES \"user\"(id)"))
++            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_link_owner_id ON link (owner_id)"))
+ 
+ 
+ def get_session():
+diff --git a/app/main.py b/app/main.py
+index c63b297..6a32ed7 100644
+--- a/app/main.py
++++ b/app/main.py
+@@ -7,12 +7,16 @@ from fastapi.responses import JSONResponse, RedirectResponse
+ from sqlalchemy.exc import IntegrityError
+ from sqlmodel import Session, select
+ 
++from app import auth
+ from app.codes import new_code
+ from app.db import get_session, init_db
+-from app.models import Link, LinkCreate, LinkOut
++from app.models import Credentials, Link, LinkCreate, LinkOut, LoginBody, User, UserOut
+ 
+ MAX_CODE_ATTEMPTS = 5
+ SessionDep = Annotated[Session, Depends(get_session)]
++CurrentUser = Annotated[User, Depends(auth.current_user)]
++MaybeUser = Annotated[User | None, Depends(auth.optional_user)]
++BAD_LOGIN = "Email or password is incorrect."
+ 
+ 
+ @asynccontextmanager
+@@ -35,19 +39,78 @@ async def invalid_request(_: Request, exc: RequestValidationError) -> JSONRespon
+     return error(422, "invalid_request", message)
+ 
+ 
++@app.exception_handler(auth.AuthError)
++async def auth_error(_: Request, exc: auth.AuthError) -> JSONResponse:
++    return error(exc.status, exc.code, exc.message)
++
++
++def _set_session_cookie(response: Response, token: str) -> None:
++    response.set_cookie(auth.COOKIE_NAME, token, max_age=auth.SESSION_DAYS * 86400,
++                        httponly=True, secure=True, samesite="lax", path="/")
++
++
++@app.post("/auth/signup", response_model=UserOut, status_code=201)
++def signup(body: Credentials, response: Response, session: SessionDep) -> User:
++    if session.exec(select(User).where(User.email == body.email)).first():
++        return error(409, "signup_failed", "Could not create an account with those details.")
++    user = User(email=body.email, password_hash=auth.hash_password(body.password))
++    session.add(user)
++    try:
++        session.commit()
++    except IntegrityError:
++        session.rollback()
++        return error(409, "signup_failed", "Could not create an account with those details.")
++    session.refresh(user)
++    _set_session_cookie(response, auth.create_session(session, user))
++    return user
++
++
++@app.post("/auth/login", response_model=UserOut)
++def login(body: LoginBody, request: Request, response: Response, session: SessionDep):
++    key = auth.limiter_key(request, body.email)
++    if auth.limiter.blocked(key):
++        return error(429, "too_many_attempts", "Too many failed attempts. Try again in 15 minutes.")
++    user = session.exec(select(User).where(User.email == body.email)).first()
++    if not auth.password_matches(user.password_hash if user else None, body.password):
++        auth.limiter.record_failure(key)
++        return error(401, "bad_credentials", BAD_LOGIN)
++    _set_session_cookie(response, auth.create_session(session, user))
++    return user
++
++
++@app.post("/auth/logout", status_code=204)
++def logout(request: Request, session: SessionDep) -> Response:
++    auth.end_session(session, request.cookies.get(auth.COOKIE_NAME))
++    response = Response(status_code=204)
++    response.delete_cookie(auth.COOKIE_NAME, path="/", secure=True, httponly=True, samesite="lax")
++    return response
++
++
++@app.get("/me", response_model=UserOut)
++def me(user: CurrentUser) -> User:
++    return user
++
++
++@app.get("/me/links", response_model=list[LinkOut])
++def my_links(user: CurrentUser, session: SessionDep, limit: int = 50) -> list[Link]:
++    limit = max(1, min(limit, 100))
++    query = select(Link).where(Link.owner_id == user.id).order_by(Link.created_at.desc(), Link.id.desc())
++    return list(session.exec(query.limit(limit)))
++
++
+ @app.get("/health")
+ def health() -> dict:
+     return {"status": "ok"}
+ 
+ 
+ @app.post("/links", response_model=LinkOut, status_code=201)
+-def create_link(body: LinkCreate, response: Response, session: SessionDep) -> Link:
++def create_link(body: LinkCreate, response: Response, session: SessionDep, user: MaybeUser) -> Link:
+     existing = session.exec(select(Link).where(Link.url == body.url)).first()
+     if existing:
+         response.status_code = 200
+         return existing
+     for _ in range(MAX_CODE_ATTEMPTS):
+-        link = Link(code=new_code(), url=body.url)
++        link = Link(code=new_code(), url=body.url, owner_id=user.id if user else None)
+         session.add(link)
+         try:
+             session.commit()
+diff --git a/app/models.py b/app/models.py
+index 25431a3..09953f8 100644
+--- a/app/models.py
++++ b/app/models.py
+@@ -2,6 +2,7 @@ from datetime import datetime, timezone
+ from urllib.parse import urlsplit
+ 
+ from pydantic import BaseModel, ConfigDict, field_validator
++from pydantic import Field as PydField
+ from sqlmodel import Field, SQLModel
+ 
+ MAX_URL_LENGTH = 2048
+@@ -12,8 +13,24 @@ def _now() -> datetime:
+     return datetime.now(timezone.utc)
+ 
+ 
++class User(SQLModel, table=True):
++    id: int | None = Field(default=None, primary_key=True)
++    email: str = Field(index=True, unique=True, max_length=320)
++    password_hash: str
++    created_at: datetime = Field(default_factory=_now)
++
++
++class UserSession(SQLModel, table=True):
++    id: int | None = Field(default=None, primary_key=True)
++    token_hash: str = Field(index=True, unique=True, max_length=64)
++    user_id: int = Field(foreign_key="user.id", index=True)
++    expires_at: datetime
++    created_at: datetime = Field(default_factory=_now)
++
++
+ class Link(SQLModel, table=True):
+     id: int | None = Field(default=None, primary_key=True)
++    owner_id: int | None = Field(default=None, foreign_key="user.id", index=True)
+     code: str = Field(index=True, unique=True, max_length=16)
+     url: str = Field(index=True, unique=True, max_length=MAX_URL_LENGTH)
+     clicks: int = Field(default=0)
+@@ -47,3 +64,43 @@ class LinkOut(BaseModel):
+     def as_utc(cls, value: datetime) -> datetime:
+         # SQLite drops the offset on the way back; every stored time is UTC.
+         return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
++
++
++class Credentials(BaseModel):
++    model_config = ConfigDict(extra="forbid")
++    email: str
++    password: str
++
++    @field_validator("email")
++    @classmethod
++    def normalise_email(cls, value: str) -> str:
++        value = value.strip().lower()
++        local, _, domain = value.partition("@")
++        if not local or "." not in domain or len(value) > 320:
++            raise ValueError("enter a valid email address")
++        return value
++
++    @field_validator("password")
++    @classmethod
++    def long_enough(cls, value: str) -> str:
++        if not 8 <= len(value) <= 256:
++            raise ValueError("password must be 8 to 256 characters")
++        return value
++
++
++class LoginBody(BaseModel):
++    """Any password shape is accepted: rules belong to signup, and a 422 here would skip the limiter."""
++    model_config = ConfigDict(extra="forbid")
++    email: str = PydField(max_length=320)
++    password: str = PydField(min_length=1, max_length=256)
++
++    @field_validator("email")
++    @classmethod
++    def normalise_email(cls, value: str) -> str:
++        return value.strip().lower()
++
++
++class UserOut(BaseModel):
++    id: int
++    email: str
++    created_at: datetime
+diff --git a/requirements.txt b/requirements.txt
+index 6db5ce8..85957ff 100644
+--- a/requirements.txt
++++ b/requirements.txt
+@@ -1,3 +1,4 @@
+ fastapi==0.115.6
+ sqlmodel==0.0.22
+ uvicorn==0.34.0
++argon2-cffi==23.1.0
+diff --git a/tests/test_auth.py b/tests/test_auth.py
+new file mode 100644
+index 0000000..8aec578
+--- /dev/null
++++ b/tests/test_auth.py
+@@ -0,0 +1,99 @@
++import sqlite3
++
++import pytest
++from fastapi.testclient import TestClient
++from sqlmodel import SQLModel
++
++from app import auth
++from app.db import DATABASE_URL, engine
++from app.main import app
++
++EMAIL, PASSWORD = "ada@example.com", "correct horse battery"
++
++
++@pytest.fixture()
++def client():
++    SQLModel.metadata.drop_all(engine)
++    SQLModel.metadata.create_all(engine)
++    auth.limiter.reset()
++    with TestClient(app, base_url="https://testserver", follow_redirects=False) as c:
++        yield c
++
++
++def signup(client, email=EMAIL, password=PASSWORD):
++    return client.post("/auth/signup", json={"email": email, "password": password})
++
++
++def login(client, email=EMAIL, password=PASSWORD):
++    return client.post("/auth/login", json={"email": email, "password": password})
++
++
++def test_signup_login_me(client):
++    assert signup(client).status_code == 201
++    client.cookies.clear()
++    res = login(client)
++    assert res.status_code == 200
++    cookie = res.headers["set-cookie"].lower()
++    for flag in ("httponly", "secure", "samesite=lax"):
++        assert flag in cookie
++    me = client.get("/me")
++    assert me.status_code == 200
++    assert me.json()["email"] == EMAIL
++    assert "password" not in str(me.json()).lower()
++
++
++def test_same_error_for_wrong_password_and_unknown_email(client):
++    signup(client)
++    client.cookies.clear()
++    wrong = login(client, password="not the password")
++    unknown = login(client, email="nobody@example.com")
++    assert wrong.status_code == unknown.status_code == 401
++    assert wrong.json() == unknown.json()
++
++
++def test_rate_limit_after_five_failures(client):
++    signup(client)
++    client.cookies.clear()
++    codes = [login(client, password=f"wrong-{i}").status_code for i in range(6)]
++    assert codes[:5] == [401] * 5
++    assert codes[5] == 429
++    assert login(client).status_code == 429  # even the right password waits out the window
++
++
++def test_logout_kills_session_server_side(client):
++    signup(client)
++    token = client.cookies.get(auth.COOKIE_NAME)
++    assert client.post("/auth/logout").status_code == 204
++    client.cookies.set(auth.COOKIE_NAME, token)  # replay the old cookie
++    assert client.get("/me").status_code == 401
++
++
++def test_me_requires_auth(client):
++    res = client.get("/me")
++    assert res.status_code == 401
++    assert res.json()["error"]["code"] == "not_authenticated"
++
++
++def test_my_links_and_anonymous_still_work(client):
++    anon = client.post("/links", json={"url": "https://example.com/anon"})
++    assert anon.status_code == 201
++    signup(client)
++    mine = client.post("/links", json={"url": "https://example.com/mine"}).json()["code"]
++    listed = client.get("/me/links").json()
++    assert [item["code"] for item in listed] == [mine]
++
++
++def test_upgrade_from_previous_schema():
++    path = DATABASE_URL.removeprefix("sqlite:///")
++    SQLModel.metadata.drop_all(engine)
++    con = sqlite3.connect(path)
++    con.execute("CREATE TABLE link (id INTEGER PRIMARY KEY, code VARCHAR(16) UNIQUE NOT NULL, "
++                "url VARCHAR(2048) UNIQUE NOT NULL, clicks INTEGER NOT NULL, created_at DATETIME NOT NULL)")
++    con.execute("INSERT INTO link (code, url, clicks, created_at) VALUES "
++                "('OldCode', 'https://example.com/old', 0, '2026-01-01 00:00:00')")
++    con.commit()
++    con.close()
++    with TestClient(app, base_url="https://testserver", follow_redirects=False) as c:
++        hop = c.get("/OldCode")
++        assert hop.status_code == 307
++        assert hop.headers["location"] == "https://example.com/old"
