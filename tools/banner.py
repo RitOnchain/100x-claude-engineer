@@ -56,17 +56,19 @@ def orbit(cx, cy, rx, ry, p):
 
 def svg(mode, w, h):
     p = PALETTES[mode]
-    cx, cy = 330, h / 2 + 6
-    rx, ry = 225, h * 0.36
-    sym = 190
-    tx = 680
-    top = h / 2 - 150
+    compact = h <= 420  # README banner, same 1280x400 shape as the other repos
+    cx, cy = (300, h / 2) if compact else (330, h / 2 + 6)
+    rx, ry = (200, h * 0.355) if compact else (225, h * 0.36)
+    sym = 140 if compact else 190
+    tx = 640 if compact else 680
+    top = h / 2 - (118 if compact else 150)
+    big, sub, line = (140, 50, 26) if compact else (168, 56, 30)
     dots = "".join(f'<circle cx="{x}" cy="{y}" r="1.2" fill="{p["line"]}"/>'
                    for x in range(20, w, 40) for y in range(20, h, 40))
     lines = []
     for i, (text, tone) in enumerate(LINES):
         weight = "600" if i == 0 else "400"
-        lines.append(f'<text x="{tx + 4}" y="{top + 262 + i * 36}" font-family="Inter" font-size="{30 if i == 0 else 22}" '
+        lines.append(f'<text x="{tx + 4}" y="{top + (222 if compact else 262) + i * 36}" font-family="Inter" font-size="{line if i == 0 else 22}" '
                      f'font-weight="{weight}" fill="{p[tone]}">{text}</text>')
     return f'''<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">
 <defs>
@@ -87,8 +89,8 @@ def svg(mode, w, h):
 {orbit(cx, cy, rx, ry, p)}
 <image href="{symbol_href()}" x="{cx - sym / 2}" y="{cy - sym / 2}" width="{sym}" height="{sym}"/>
 <text x="{tx + 4}" y="{top}" font-family="Inter" font-weight="600" font-size="16" letter-spacing="5" fill="{ORANGE}">SUPERPOWERS FOR CLAUDE</text>
-<text x="{tx - 6}" y="{top + 140}" font-family="Lora" font-weight="700" font-size="168" fill="{ORANGE}" letter-spacing="-4">100x</text>
-<text x="{tx}" y="{top + 200}" font-family="Lora" font-weight="600" font-size="56" fill="{p['ink']}">Claude Engineer</text>
+<text x="{tx - 6}" y="{top + (116 if compact else 140)}" font-family="Lora" font-weight="700" font-size="{big}" fill="{ORANGE}" letter-spacing="-4">100x</text>
+<text x="{tx}" y="{top + (168 if compact else 200)}" font-family="Lora" font-weight="600" font-size="{sub}" fill="{p['ink']}">Claude Engineer</text>
 {"".join(lines)}
 <text x="{w - 44}" y="{h - 30}" text-anchor="end" font-family="Inter" font-size="15" fill="{p['muted']}">by @RitOnchain · hft.md · quants.md</text>
 </g>
@@ -115,8 +117,8 @@ def render(svg_text, out_png, scale=2):
 
 def main():
     assets = os.path.join(ROOT, "assets")
-    render(svg("light", 1280, 560), os.path.join(assets, "banner-light.png"))
-    render(svg("dark", 1280, 560), os.path.join(assets, "banner-dark.png"))
+    render(svg("light", 1280, 400), os.path.join(assets, "banner-light.png"))
+    render(svg("dark", 1280, 400), os.path.join(assets, "banner-dark.png"))
     render(svg("dark", 1280, 640), os.path.join(assets, "social-preview.png"), scale=1)
     render(icon(), os.path.join(ROOT, ".claude-plugin", "icon.png"), scale=2)
 
