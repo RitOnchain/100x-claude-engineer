@@ -26,14 +26,16 @@ You type <code>/100x:build add login</code>. Claude reads a one-page map of your
 
 **[Install](#install)** &nbsp;·&nbsp; **[Watch it work](#watch-it-work)** &nbsp;·&nbsp; **[Your 100x team](#your-100x-team)** &nbsp;·&nbsp; **[How it works](#how-it-works)** &nbsp;·&nbsp; **[Real examples](#real-examples)** &nbsp;·&nbsp; **[Docs](#docs)**
 
+<sub>If this saves you time, star the repo so others find it, and follow <a href="https://x.com/RitOnchain">@RitOnchain</a> for a new free tool or guide almost every day.</sub>
+
+</div>
+
 ```text
 /plugin marketplace add RitOnchain/100x-claude-engineer
 /plugin install 100x@ritonchain
 ```
 
-<sub>If this saves you time, star the repo so others find it, and follow <a href="https://x.com/RitOnchain">@RitOnchain</a> for a new free tool or guide almost every day.</sub>
-
-</div>
+<sub>Then type <code>/100x:build</code> and what you want. Claude app users: <a href="#in-the-claude-app-desktop-and-web">one-click option</a>.</sub>
 
 ---
 
