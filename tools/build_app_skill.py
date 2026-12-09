@@ -4,7 +4,6 @@
 Usage: python3 tools/build_app_skill.py [--check]
   --check  exit 1 if the committed zip is out of date (used in CI)
 """
-import hashlib
 import io
 import os
 import sys
@@ -49,6 +48,15 @@ def build_bytes():
     return buf.getvalue()
 
 
+def contents(data):
+    """File names and uncompressed bytes. Compressed bytes differ between zlib builds, so compare these."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            return [(i.filename, zf.read(i)) for i in zf.infolist()]
+    except zipfile.BadZipFile:
+        return None
+
+
 def main(argv):
     data = build_bytes()
     if "--check" in argv:
@@ -57,7 +65,7 @@ def main(argv):
                 current = fh.read()
         except OSError:
             current = b""
-        if hashlib.sha256(current).digest() != hashlib.sha256(data).digest():
+        if contents(current) != contents(data):
             print(f"{os.path.relpath(OUT, ROOT)} is out of date. Run: python3 tools/build_app_skill.py")
             return 1
         print("app skill zip is up to date")
