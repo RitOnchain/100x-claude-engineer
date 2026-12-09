@@ -1,0 +1,226 @@
+diff --git a/README.md b/README.md
+index 365992b..ad44ff4 100644
+--- a/README.md
++++ b/README.md
+@@ -8,8 +8,11 @@ A Telegram agent for your go-to-market: capture leads from your phone, get an ou
+ | `/followup <id> <days>` | Reminds you to follow up |
+ | `/due` | Follow-ups due today |
+ | `/leads` | The 10 most recent leads |
++| `/top` | The 5 leads to contact first, by score |
+ | `/digest` | Today's summary: new leads, follow-ups due, total |
+ 
++Every lead gets a 0–100 score with its reasons: company known +20, decision-maker in the notes +30, buying signal (demo, pricing, trial…) +35, follow-up scheduled +15. The rules live in `app/scoring.py`.
++
+ Drafts are written by Claude when `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL` are set, and by a template otherwise (also used if the AI call fails or takes over 20 seconds).
+ 
+ ## Run it
+diff --git a/app/db.py b/app/db.py
+index 49483c8..8541078 100644
+--- a/app/db.py
++++ b/app/db.py
+@@ -1,6 +1,7 @@
+ import os
+ 
+-from sqlmodel import Session, SQLModel, create_engine
++from sqlalchemy import inspect, text
++from sqlmodel import Session, SQLModel, create_engine, select
+ 
+ DATABASE_URL = os.environ.get("DATABASE_URL", "sqlite:///./gtm.db")
+ _connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
+@@ -9,6 +10,28 @@ engine = create_engine(DATABASE_URL, connect_args=_connect_args)
+ 
+ def init_db() -> None:
+     SQLModel.metadata.create_all(engine)
++    _add_lead_score()
++
++
++def _add_lead_score() -> None:
++    """Databases from phase 1 have no lead.score. Add it, then score the leads already there.
++
++    create_all() never alters existing tables. Safe to run on every start. Move to Alembic before the next change.
++    """
++    if "score" in {c["name"] for c in inspect(engine).get_columns("lead")}:
++        return
++    with engine.begin() as conn:
++        conn.execute(text("ALTER TABLE lead ADD COLUMN score INTEGER NOT NULL DEFAULT 0"))
++        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_lead_score ON lead (score)"))
++    from app.models import FollowUp, Lead
++    from app.scoring import score
++
++    with Session(engine) as s:
++        with_followup = set(s.exec(select(FollowUp.lead_id)))
++        for lead in s.exec(select(Lead)):
++            lead.score = score(lead, lead.id in with_followup)[0]
++            s.add(lead)
++        s.commit()
+ 
+ 
+ def session() -> Session:
+diff --git a/app/main.py b/app/main.py
+index bdca590..1bef0c7 100644
+--- a/app/main.py
++++ b/app/main.py
+@@ -13,6 +13,7 @@ from app.db import init_db, session
+ from app.digest import build_digest, due_followups
+ from app.drafts import AIDrafter, TemplateDrafter
+ from app.models import FollowUp, Lead, ProcessedUpdate
++from app.scoring import score
+ from app.telegram import TelegramClient
+ 
+ log = logging.getLogger(__name__)
+@@ -21,6 +22,7 @@ HELP = ("Commands:\n"
+         "/followup <id> <days>  remind me to follow up\n"
+         "/due  follow-ups due today\n"
+         "/leads  the 10 most recent leads\n"
++        "/top  the 5 leads to contact first\n"
+         "/digest  today's GTM summary")
+ 
+ 
+@@ -39,9 +41,12 @@ def handle(text: str, s: Session, drafter, clock) -> str:
+         lead = Lead(name=name[:200], company=(fields[1] if len(fields) > 1 else "")[:200],
+                     notes=(" | ".join(fields[2:]) if len(fields) > 2 else "")[:2000],
+                     created_at=_utc(clock).replace(tzinfo=None))
++        lead.score, reasons = score(lead, has_followup=False)
+         s.add(lead)
+         s.flush()  # assigns lead.id; the webhook commits once, together with the update id
+-        return f"Lead #{lead.id} saved: {lead.name} ({lead.company or 'no company'})\n\nDraft:\n{drafter.draft(lead)}"
++        why = f" ({', '.join(reasons)})" if reasons else ""
++        return (f"Lead #{lead.id} saved: {lead.name} ({lead.company or 'no company'})\n"
++                f"Score {lead.score}/100{why}\n\nDraft:\n{drafter.draft(lead)}")
+     if command == "/followup":
+         args = rest.split()
+         if len(args) != 2 or not all(a.isdigit() for a in args):
+@@ -51,6 +56,8 @@ def handle(text: str, s: Session, drafter, clock) -> str:
+             return f"No lead #{args[0]}."
+         due_on = _utc(clock).date() + timedelta(days=int(args[1]))
+         s.add(FollowUp(lead_id=lead.id, due_on=due_on))
++        lead.score = score(lead, has_followup=True)[0]
++        s.add(lead)
+         return f"Follow-up for {lead.name} set for {due_on.isoformat()}."
+     if command == "/due":
+         due = due_followups(s, _utc(clock).date())
+@@ -62,6 +69,11 @@ def handle(text: str, s: Session, drafter, clock) -> str:
+         if not rows:
+             return "No leads yet. Add one with /lead Name | Company | notes"
+         return "\n".join(f"#{lead.id} {lead.name} ({lead.company})" for lead in rows)
++    if command == "/top":
++        rows = list(s.exec(select(Lead).order_by(Lead.score.desc(), Lead.id.desc()).limit(5)))
++        if not rows:
++            return "No leads yet. Add one with /lead Name | Company | notes"
++        return "Top leads:\n" + "\n".join(f"{lead.score}  #{lead.id} {lead.name} ({lead.company})" for lead in rows)
+     if command == "/digest":
+         return build_digest(s, _utc(clock))
+     return HELP
+diff --git a/app/models.py b/app/models.py
+index c496042..8d06001 100644
+--- a/app/models.py
++++ b/app/models.py
+@@ -8,6 +8,7 @@ class Lead(SQLModel, table=True):
+     name: str = Field(max_length=200)
+     company: str = Field(default="", max_length=200)
+     notes: str = Field(default="", max_length=2000)
++    score: int = Field(default=0, index=True)
+     created_at: datetime | None = Field(default=None, index=True)
+ 
+ 
+diff --git a/app/scoring.py b/app/scoring.py
+new file mode 100644
+index 0000000..9c3b361
+--- /dev/null
++++ b/app/scoring.py
+@@ -0,0 +1,24 @@
++"""Lead score, 0-100, from simple rules that each explain themselves. Change the rules here."""
++import re
++
++from app.models import Lead
++
++DECISION_MAKER = re.compile(r"\b(founder|co-founder|ceo|cto|coo|cfo|vp|head of|director)\b", re.I)
++BUYING_SIGNAL = re.compile(r"\b(demo|pricing|price|trial|budget|buy|purchase|quote)\b", re.I)
++
++
++def score(lead: Lead, has_followup: bool) -> tuple[int, list[str]]:
++    points, reasons = 0, []
++    if lead.company.strip():
++        points += 20
++        reasons.append("company known +20")
++    if DECISION_MAKER.search(lead.notes or ""):
++        points += 30
++        reasons.append("decision-maker +30")
++    if BUYING_SIGNAL.search(lead.notes or ""):
++        points += 35
++        reasons.append("buying signal +35")
++    if has_followup:
++        points += 15
++        reasons.append("follow-up scheduled +15")
++    return min(points, 100), reasons
+diff --git a/tests/test_scoring.py b/tests/test_scoring.py
+new file mode 100644
+index 0000000..0576905
+--- /dev/null
++++ b/tests/test_scoring.py
+@@ -0,0 +1,65 @@
++import sqlite3
++from datetime import timedelta
++
++from fastapi.testclient import TestClient
++from sqlmodel import Session, SQLModel, select
++
++from app.config import Settings
++from app.db import DATABASE_URL, engine
++from app.main import create_app
++from app.models import Lead
++from app.scoring import score
++from tests.conftest import OWNER, SECRET, FakeDrafter, FakeTelegram, send
++
++
++def test_rules_add_up_cap_and_explain():
++    bare = Lead(name="A")
++    assert score(bare, has_followup=False) == (0, [])
++    hot = Lead(name="B", company="Acme", notes="Founder, asked about pricing and a demo")
++    points, reasons = score(hot, has_followup=True)
++    assert points == 100
++    assert reasons == ["company known +20", "decision-maker +30", "buying signal +35", "follow-up scheduled +15"]
++    assert score(Lead(name="C", company="Acme"), has_followup=False) == (20, ["company known +20"])
++
++
++def test_reply_shows_score_and_followup_raises_it(bot):
++    client, telegram, _ = bot
++    send(client, "/lead Ada | Analytical Engines | CTO, wants a demo")
++    assert "Score 85/100 (company known +20, decision-maker +30, buying signal +35)" in telegram.sent[-1][1]
++    send(client, "/followup 1 2")
++    with Session(engine) as s:
++        assert s.get(Lead, 1).score == 100
++
++
++def test_top_lists_highest_first(bot):
++    client, telegram, clock = bot
++    send(client, "/lead Cold | ")
++    send(client, "/lead Warm | Acme")
++    clock.now += timedelta(minutes=1)
++    send(client, "/lead Hot | Acme | CEO wants pricing")
++    send(client, "/lead Warm Too | Beta")
++    send(client, "/top")
++    lines = telegram.sent[-1][1].splitlines()
++    assert lines[0] == "Top leads:"
++    assert lines[1].startswith("85  #3 Hot")
++    assert lines[2].startswith("20  #4 Warm Too")  # tie with #2: newest first
++    assert lines[3].startswith("20  #2 Warm")
++    assert lines[4].startswith("0  #1 Cold")
++
++
++def test_upgrade_scores_existing_leads():
++    path = DATABASE_URL.removeprefix("sqlite:///")
++    SQLModel.metadata.drop_all(engine)
++    con = sqlite3.connect(path)
++    con.execute("CREATE TABLE lead (id INTEGER PRIMARY KEY, name VARCHAR(200) NOT NULL, company VARCHAR(200) NOT NULL, "
++                "notes VARCHAR(2000) NOT NULL, created_at DATETIME)")
++    con.execute("INSERT INTO lead (name, company, notes, created_at) VALUES "
++                "('Old Lead', 'Acme', 'VP Sales, asked for a trial', '2026-12-01 10:00:00')")
++    con.commit()
++    con.close()
++    settings = Settings(bot_token="1:x", webhook_secret=SECRET, owner_chat_id=OWNER)
++    with TestClient(create_app(settings=settings, telegram=FakeTelegram(), drafter=FakeDrafter())):
++        pass
++    with Session(engine) as s:
++        [lead] = list(s.exec(select(Lead)))
++    assert lead.score == 85

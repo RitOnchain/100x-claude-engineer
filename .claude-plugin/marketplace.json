@@ -1,0 +1,15 @@
+{
+  "name": "ritonchain",
+  "description": "Plugins by Venus (@RitOnchain)",
+  "owner": {
+    "name": "Venus (@RitOnchain)",
+    "url": "https://x.com/RitOnchain"
+  },
+  "plugins": [
+    {
+      "name": "100x",
+      "source": "./",
+      "description": "Plans and builds every task the way a senior team would, and proves it works before calling it done."
+    }
+  ]
+}
