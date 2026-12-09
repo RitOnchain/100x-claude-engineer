@@ -3,6 +3,7 @@
 
 Usage: python3 tools/banner.py   (needs rsvg-convert, and the Lora, Inter and DejaVu Sans Mono fonts)
 """
+import base64
 import glob
 import os
 import subprocess
@@ -36,21 +37,29 @@ def motif(x0, width, height, p):
         if depth:
             out.append(f'<path d="M{x - 26} {y - step + 10} V{y} H{x - 6}" stroke="{colour}" '
                        f'stroke-width="2" fill="none" opacity="{opacity:.2f}"/>')
-        bar = 120 - depth * 20 + (i * 37) % 50
+        bar = 60 - depth * 10 + (i * 37) % 25
         out.append(f'<rect x="{x}" y="{y - 7}" width="14" height="14" rx="3" fill="{colour}" opacity="{opacity:.2f}"/>')
         out.append(f'<rect x="{x + 24}" y="{y - 4}" width="{bar}" height="8" rx="4" fill="{colour}" '
                    f'opacity="{opacity * (1.0 if hot else 0.7):.2f}"/>')
     return "\n".join(out)
 
 
+def symbol_href():
+    """The symbol the owner supplied (assets/claude-symbol.png), embedded so rsvg can render it."""
+    path = os.path.join(ROOT, "assets", "claude-symbol.png")
+    with open(path, "rb") as fh:
+        return "data:image/png;base64," + base64.b64encode(fh.read()).decode()
+
+
 def svg(mode, height):
     p = PALETTES[mode]
+    tx = 330  # text column starts right of the symbol
     skills, lenses, playbooks = counts()
     w = 1280
     grid = "\n".join(f'<line x1="0" y1="{y}" x2="{w}" y2="{y}" stroke="{p["line"]}" stroke-width="1" opacity="0.6"/>'
                      for y in range(40, height, 40))
     chips = [f"{skills} skills", f"{lenses} specialist lenses", f"{playbooks} playbooks", "proof before done"]
-    chip_svg, cx = [], 72
+    chip_svg, cx = [], tx
     chip_y = height - 130 if height > 400 else height - 118
     for text in chips:
         cw = 22 + len(text) * 10.6
@@ -66,10 +75,11 @@ def svg(mode, height):
 <g clip-path="url(#c)">
 <rect width="{w}" height="{height}" fill="{p['bg']}"/>
 {grid}
-<g transform="translate(0,{(height - 400) // 2})">{motif(975, 280, 400, p)}</g>
-<text x="72" y="{title_y - 78}" font-family="Inter" font-weight="600" font-size="17" letter-spacing="4" fill="{ACCENT}">CLAUDE CODE PLUGIN</text>
-<text x="68" y="{title_y}" font-family="Lora" font-weight="600" font-size="80" fill="{p['ink']}">100x Claude Engineer</text>
-<text x="72" y="{title_y + 52}" font-family="Inter" font-size="24" fill="{p['muted']}">One prompt. A senior team's plan, build and proof.</text>
+<g transform="translate(0,{(height - 400) // 2})">{motif(1095, 160, 400, p)}</g>
+<image href="{symbol_href()}" x="72" y="{(height - 210) // 2 - (12 if height <= 400 else 0)}" width="210" height="210"/>
+<text x="{tx + 2}" y="{title_y - 78}" font-family="Inter" font-weight="600" font-size="17" letter-spacing="4" fill="{ACCENT}">CLAUDE CODE PLUGIN</text>
+<text x="{tx - 2}" y="{title_y}" font-family="Lora" font-weight="600" font-size="72" fill="{p['ink']}">100x Claude Engineer</text>
+<text x="{tx + 2}" y="{title_y + 48}" font-family="Inter" font-size="23" fill="{p['muted']}">One prompt. A senior team's plan, build and proof.</text>
 {"".join(chip_svg)}
 <text x="{w - 48}" y="{height - 34}" text-anchor="end" font-family="Inter" font-size="16" fill="{p['muted']}">by @RitOnchain · hft.md · quants.md</text>
 </g>
